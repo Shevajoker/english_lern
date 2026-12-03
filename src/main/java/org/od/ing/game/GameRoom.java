@@ -43,7 +43,7 @@ public class GameRoom implements RoundEngine.Listener {
     private static final Logger log = LoggerFactory.getLogger(GameRoom.class);
 
     private final Game game;
-    private final List<UUID> memberIds;
+    private volatile List<UUID> memberIds;
     private final UUID hostId;
     private final GameScheduler scheduler;
     private final ScheduledExecutorService executor;
@@ -152,6 +152,7 @@ public class GameRoom implements RoundEngine.Listener {
             } catch (Exception ignored) {
             }
         }
+        refreshMembers();
         startHeartbeat();
         broadcastLobby();
         if (finished) {
@@ -163,7 +164,7 @@ public class GameRoom implements RoundEngine.Listener {
                 closeSession(session);
                 return;
             }
-            if (allAttached() && game.getStatus() == Game.Status.WAITING) {
+            if (memberIds.size() >= 2 && allAttached() && game.getStatus() == Game.Status.WAITING) {
                 startGame();
             }
             return;
@@ -289,6 +290,13 @@ public class GameRoom implements RoundEngine.Listener {
             reveal.put("round", prepared.round());
             reveal.put("word", lastRevealWord);
             sendToSession(session, reveal);
+        }
+    }
+
+    private void refreshMembers() {
+        List<GamePlayer> rows = gamePlayerRepository.findByGameId(game.getId());
+        if (!rows.isEmpty()) {
+            memberIds = rows.stream().map(GamePlayer::getPlayerId).toList();
         }
     }
 
