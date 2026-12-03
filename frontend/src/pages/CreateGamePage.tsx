@@ -25,7 +25,7 @@ function loadDraft(): Draft {
 export default function CreateGamePage() {
   const [params] = useSearchParams()
   const navigate = useNavigate()
-  const initial = useMemo(loadDraft, [])
+  const initial = useMemo(() => loadDraft(), [])
   const [lists, setLists] = useState<ListSummary[] | null>(null)
   const [listId, setListId] = useState(params.get('list') ?? initial.listId)
   const [rounds, setRounds] = useState(initial.rounds)

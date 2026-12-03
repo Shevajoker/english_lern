@@ -24,6 +24,8 @@ body {
 
 body {
   min-height: 100vh;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
   background:
     radial-gradient(1200px 500px at 50% -10%, var(--bg-glow), transparent 70%),
     var(--bg);

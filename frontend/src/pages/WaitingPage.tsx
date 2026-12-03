@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { useParams } from 'react-router-dom'
 import { type PlayerSlot } from '../api'
 import type { Player } from '../auth'
@@ -21,20 +21,46 @@ export default function WaitingPage({ player }: { player: Player }) {
   const [settings, setSettings] = useState<GameSettings | null>(null)
   const [socket, setSocket] = useState<GameSocket | null>(null)
   const [errorMessage, setErrorMessage] = useState<string | null>(null)
+  const [connected, setConnected] = useState(false)
   const [attempt, setAttempt] = useState(0)
+  const listenersRef = useRef(new Set<(message: WsMessage) => void>())
+  const bufferRef = useRef<WsMessage[]>([])
+  const startedRef = useRef(false)
+
+  const subscribe = useCallback((handler: (message: WsMessage) => void) => {
+    listenersRef.current.add(handler)
+    const buffered = bufferRef.current
+    bufferRef.current = []
+    buffered.forEach((message) => handler(message))
+    return () => {
+      listenersRef.current.delete(handler)
+    }
+  }, [])
 
   useEffect(() => {
     let cancelled = false
-    setPhase('connecting')
-    setErrorMessage(null)
+    startedRef.current = false
+    bufferRef.current = []
     const gameSocket = createGameSocket(player.token, normalized, {
-      onOpen: () => setPhase('waiting'),
+      onOpen: () => {
+        setConnected(true)
+        setPhase((current) => (current === 'starting' ? current : 'waiting'))
+      },
       onMessage: (message: WsMessage) => {
         if (cancelled) return
+        if (startedRef.current) {
+          if (listenersRef.current.size > 0) {
+            listenersRef.current.forEach((handler) => handler(message))
+          } else {
+            bufferRef.current.push(message)
+          }
+          return
+        }
         if (message.type === 'lobby:joined') {
           setPlayers((message.players as PlayerSlot[]) ?? [])
           setPhase('waiting')
         } else if (message.type === 'game:start') {
+          startedRef.current = true
           setSettings(message.settings as GameSettings)
           setPhase('starting')
         } else if (message.type === 'error') {
@@ -42,9 +68,9 @@ export default function WaitingPage({ player }: { player: Player }) {
         }
       },
       onClose: () => {
-        if (!cancelled) {
-          setPhase((current) => (current === 'starting' ? current : 'closed'))
-        }
+        if (cancelled) return
+        setConnected(false)
+        setPhase((current) => (current === 'starting' ? current : 'closed'))
       },
     })
     setSocket(gameSocket)
@@ -71,7 +97,8 @@ export default function WaitingPage({ player }: { player: Player }) {
         settings={settings}
         player={player}
         opponents={players}
-        code={normalized}
+        subscribe={subscribe}
+        connected={connected}
       />
     )
   }
@@ -116,7 +143,14 @@ export default function WaitingPage({ player }: { player: Player }) {
       {phase === 'closed' && (
         <div className="card center-card">
           <p className="error">Связь оборвалась.</p>
-          <button className="btn btn-primary" onClick={() => setAttempt((value) => value + 1)}>
+          <button
+            className="btn btn-primary"
+            onClick={() => {
+              setErrorMessage(null)
+              setPhase('connecting')
+              setAttempt((value) => value + 1)
+            }}
+          >
             Подключиться снова
           </button>
         </div>
