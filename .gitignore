@@ -43,3 +43,6 @@ frontend/.vite/
 
 ### Docker ###
 pgdata/
+
+### Frontend build output ###
+src/main/resources/static/
