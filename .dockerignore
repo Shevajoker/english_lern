@@ -1,0 +1,12 @@
+.git
+.idea
+.mvn
+target
+frontend/node_modules
+frontend/dist
+src/main/resources/static
+pgdata
+*.log
+HELP.md
+mvnw
+mvnw.cmd

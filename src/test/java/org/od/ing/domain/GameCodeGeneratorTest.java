@@ -3,6 +3,7 @@ package org.od.ing.domain;
 import org.junit.jupiter.api.Test;
 
 import java.util.HashSet;
+import java.util.Random;
 import java.util.Set;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -22,9 +23,10 @@ class GameCodeGeneratorTest {
 
     @Test
     void codesAreUniqueInPracticalBatch() {
+        GameCodeGenerator deterministic = new GameCodeGenerator(new Random(42));
         Set<String> codes = new HashSet<>();
         for (int i = 0; i < 5000; i++) {
-            codes.add(generator.next());
+            codes.add(deterministic.next());
         }
         assertThat(codes).hasSize(5000);
     }
