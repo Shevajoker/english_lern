@@ -185,6 +185,30 @@ class RestApiIntegrationTest extends PostgresBackedTest {
         assertThat(read(deleteInUse.body(), ApiError.class).code()).isEqualTo("list_in_use");
     }
 
+    @Test
+    void targetCountSixIsAllowedAndSevenRejected() {
+        String token = register("Six Shooter");
+        UUID listId = createList(token, "Six words");
+        bulkAdd(token, listId, """
+                one - один
+                two - два
+                three - три
+                four - четыре
+                five - пять
+                six - шесть
+                """);
+
+        Resp seven = post("/api/games", token,
+                "{\"listId\":\"" + listId + "\",\"rounds\":5,\"targetCount\":7,\"penaltyEnabled\":false}");
+        assertThat(seven.status()).isEqualTo(400);
+        assertThat(read(seven.body(), ApiError.class).code()).isEqualTo("invalid_input");
+
+        Resp six = post("/api/games", token,
+                "{\"listId\":\"" + listId + "\",\"rounds\":5,\"targetCount\":6,\"penaltyEnabled\":false}");
+        assertThat(six.status()).isEqualTo(201);
+        assertThat(read(six.body(), GameCreateResponse.class).code()).hasSize(6);
+    }
+
     private String register(String nickname) {
         Resp resp = post("/api/device", null, "{\"nickname\":\"" + nickname + "\"}");
         assertThat(resp.status()).isEqualTo(200);

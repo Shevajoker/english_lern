@@ -154,7 +154,7 @@ export default function CreateGamePage() {
 
         <span className="label">Мишеней в раунде</span>
         <div className="choices">
-          {[3, 4, 5].map((value) => (
+          {[3, 4, 5, 6].map((value) => (
             <button
               key={value}
               className={`choice ${targetCount === value ? 'choice-on' : ''}`}

@@ -8,6 +8,6 @@ import java.util.UUID;
 
 public record GameCreateRequest(@NotNull UUID listId,
                                 @Min(1) @Max(60) int rounds,
-                                @Min(3) @Max(5) int targetCount,
+                                @Min(3) @Max(6) int targetCount,
                                 boolean penaltyEnabled) {
 }
