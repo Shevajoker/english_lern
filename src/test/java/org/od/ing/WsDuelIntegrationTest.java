@@ -201,6 +201,10 @@ class WsDuelIntegrationTest extends PostgresBackedTest {
     }
 
     private Setup setupGame() throws Exception {
+        return setupGame(2, 2);
+    }
+
+    private Setup setupGame(int maxPlayers, int rounds) throws Exception {
         String bulkText = """
                 alpha - альфа
                 bravo - браво
@@ -224,7 +228,8 @@ class WsDuelIntegrationTest extends PostgresBackedTest {
         assertThat(JSON.readTree(bulk.body()).path("added").asInt()).isEqualTo(4);
 
         HttpResponse<String> create = post("/api/games", hostToken,
-                "{\"listId\":\"" + listId + "\",\"rounds\":2,\"targetCount\":3,\"penaltyEnabled\":true}");
+                "{\"listId\":\"" + listId + "\",\"rounds\":" + rounds
+                        + ",\"targetCount\":3,\"penaltyEnabled\":true,\"maxPlayers\":" + maxPlayers + "}");
         assertThat(create.statusCode()).isEqualTo(201);
         String code = JSON.readTree(create.body()).path("code").asText();
 
@@ -388,6 +393,114 @@ class WsDuelIntegrationTest extends PostgresBackedTest {
                 node -> "round:result".equals(node.path("type").asText())
                         && node.path("round").asInt() == round
                         && node.path("attempts").size() > 2);
+    }
+
+    private static boolean allConnected(JsonNode lobby) {
+        for (JsonNode slot : lobby.path("players")) {
+            if (!slot.path("connected").asBoolean()) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private void playSingleRound(List<WsClient> clients, WsClient shooter, WsClient victim,
+                                 Setup setup, int round) throws Exception {
+        JsonNode prepare = clients.get(0).await("round:prepare", round, 20_000);
+        for (int i = 1; i < clients.size(); i++) {
+            clients.get(i).await("round:prepare", round, 20_000);
+        }
+        JsonNode reveal = clients.get(0).await("round:reveal", round, 20_000);
+        for (int i = 1; i < clients.size(); i++) {
+            clients.get(i).await("round:reveal", round, 20_000);
+        }
+        String ru = setup.enToRu().get(reveal.path("word").asText());
+        assertThat(ru).isNotNull();
+        long correctId = correctTarget(prepare, ru);
+        long wrongId = wrongTarget(prepare, ru);
+
+        victim.send(Map.of("type", "shoot", "round", round, "targetId", wrongId));
+        clients.get(0).await("penalty", 5_000);
+
+        shooter.send(Map.of("type", "shoot", "round", round, "targetId", correctId));
+        for (WsClient client : clients) {
+            JsonNode result = client.await("round:result", round, 5_000);
+            assertThat(result.path("correctTargetId").asLong()).isEqualTo(correctId);
+            assertThat(result.path("score").size()).isEqualTo(clients.size());
+        }
+    }
+
+    @Test
+    void threePlayersAutoStartAndFinish() throws Exception {
+        Setup setup = setupGame(3, 1);
+        Account third = register("Third Player");
+        HttpResponse<String> joinThird = post("/api/games/join", third.token(),
+                "{\"code\":\"" + setup.code() + "\"}");
+        assertThat(joinThird.statusCode()).isEqualTo(200);
+
+        WsClient host = new WsClient("host-mp");
+        WsClient guest = new WsClient("guest-mp");
+        WsClient thirdClient = new WsClient("third-mp");
+        String base = "ws://localhost:" + port + "/ws?token=";
+        host.connect(base + setup.hostToken());
+        guest.connect(base + setup.guestToken());
+        thirdClient.connect(base + third.token() + "&game=" + setup.code());
+
+        JsonNode lobby = host.awaitMatching("lobby:joined",
+                m -> m.path("players").size() == 3 && allConnected(m), 10_000);
+        assertThat(lobby.path("maxPlayers").asInt()).isEqualTo(3);
+        for (JsonNode slot : lobby.path("players")) {
+            assertThat(slot.path("role").asText()).isIn("HOST", "GUEST");
+        }
+
+        host.await("game:start", 10_000);
+        guest.await("game:start", 10_000);
+        thirdClient.await("game:start", 10_000);
+
+        playSingleRound(List.of(host, guest, thirdClient), guest, thirdClient, setup, 1);
+
+        JsonNode over = host.await("game:over", 15_000);
+        assertThat(over.path("standings")).hasSize(3);
+        guest.await("game:over", 15_000);
+        thirdClient.await("game:over", 15_000);
+
+        host.close();
+        guest.close();
+        thirdClient.close();
+    }
+
+    @Test
+    void hostCanStartEarlyWhenNotAllPlayersJoined() throws Exception {
+        Setup setup = setupGame(3, 1);
+
+        WsClient host = new WsClient("host-early");
+        WsClient guest = new WsClient("guest-early");
+        String base = "ws://localhost:" + port + "/ws?token=";
+        host.connect(base + setup.hostToken());
+        guest.connect(base + setup.guestToken());
+
+        JsonNode lobby = host.awaitMatching("lobby:joined",
+                m -> m.path("players").size() == 2, 10_000);
+        assertThat(lobby.path("maxPlayers").asInt()).isEqualTo(3);
+
+        guest.send(Map.of("type", "start"));
+        JsonNode forbidden = guest.await("error", 3_000);
+        assertThat(forbidden.path("code").asText()).isEqualTo("forbidden");
+        assertThat(host.snapshot()).noneMatch(
+                m -> "game:start".equals(m.path("type").asText()));
+
+        host.send(Map.of("type", "start"));
+        host.await("game:start", 5_000);
+        guest.await("game:start", 5_000);
+
+        playSingleRound(List.of(host, guest), guest, host, setup, 1);
+
+        JsonNode over = host.await("game:over", 15_000);
+        assertThat(over.path("standings")).hasSize(2);
+        guest.await("game:over", 15_000);
+
+        host.close();
+        guest.close();
     }
 
     @Test

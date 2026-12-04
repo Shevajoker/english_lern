@@ -1,0 +1,2 @@
+ALTER TABLE game
+    ADD COLUMN max_players INTEGER NOT NULL DEFAULT 2;

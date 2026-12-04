@@ -31,12 +31,22 @@ public final class ScoreResolver {
         return best;
     }
 
-    public static RankedWinner rank(Map<UUID, Integer> scores, Map<UUID, List<Long>> reactions) {
+    public static List<UUID> order(Map<UUID, Integer> scores, Map<UUID, List<Long>> reactions) {
         List<UUID> ordered = new ArrayList<>(scores.keySet());
         ordered.sort(Comparator
                 .comparingInt((UUID id) -> scores.getOrDefault(id, 0)).reversed()
                 .thenComparingLong(id -> reactions.getOrDefault(id, List.of()).stream()
                         .mapToLong(Long::longValue).sum()));
+        return ordered;
+    }
+
+    public static long reactionSum(UUID playerId, Map<UUID, List<Long>> reactions) {
+        return reactions.getOrDefault(playerId, List.of()).stream()
+                .mapToLong(Long::longValue).sum();
+    }
+
+    public static RankedWinner rank(Map<UUID, Integer> scores, Map<UUID, List<Long>> reactions) {
+        List<UUID> ordered = order(scores, reactions);
         UUID first = ordered.isEmpty() ? null : ordered.get(0);
         if (first == null) {
             return null;

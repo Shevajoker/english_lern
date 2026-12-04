@@ -7,7 +7,6 @@ import type { GameSettings } from './WaitingPage'
 
 const ANNOUNCE_MS = 800
 const FIGHT_MS = 15_000
-const PENALTY_MS = 1500
 
 interface Target {
   id: number
@@ -30,6 +29,13 @@ interface ResultMsg {
   score: Record<string, number>
 }
 
+interface Standing {
+  playerId: string
+  nickname: string
+  score: number
+  reactionMsSum: number
+}
+
 interface OverMsg {
   winnerId: string | null
   stats: {
@@ -37,6 +43,7 @@ interface OverMsg {
     misses: { round: number; word: string }[]
   }
   reviewWords: { en: string; ru: string }[]
+  standings?: Standing[]
 }
 
 type Screen = 'aim' | 'resolve' | 'over'
@@ -64,8 +71,7 @@ export default function DuelScreen({
   const [result, setResult] = useState<ResultMsg | null>(null)
   const [over, setOver] = useState<OverMsg | null>(null)
   const [score, setScore] = useState<Record<string, number>>({})
-  const [myCooldownUntil, setMyCooldownUntil] = useState(0)
-  const [opponentCooldown, setOpponentCooldown] = useState(false)
+  const [penalties, setPenalties] = useState<Record<string, number>>({})
   const [lastShotId, setLastShotId] = useState<number | null>(null)
   const [shaking, setShaking] = useState(false)
 
@@ -81,21 +87,17 @@ export default function DuelScreen({
         setWord(null)
         setResult(null)
         setScreen('aim')
-        setMyCooldownUntil(0)
-        setOpponentCooldown(false)
+        setPenalties({})
         setLastShotId(null)
       } else if (message.type === 'round:reveal') {
         setWord(String(message.word))
       } else if (message.type === 'penalty') {
         const playerId = String(message.playerId)
         const until = Number(message.until)
+        setPenalties((current) => ({ ...current, [playerId]: until }))
         if (playerId === player.id) {
-          setMyCooldownUntil(until)
           setShaking(true)
           window.setTimeout(() => setShaking(false), 350)
-        } else {
-          setOpponentCooldown(true)
-          window.setTimeout(() => setOpponentCooldown(false), PENALTY_MS)
         }
       } else if (message.type === 'round:result') {
         setResult(message as unknown as ResultMsg)
@@ -116,8 +118,8 @@ export default function DuelScreen({
   const now = socket.nowServer()
   const revealAt = prepare ? prepare.serverTime + ANNOUNCE_MS + prepare.revealIn : 0
   const fightEnd = revealAt + FIGHT_MS
-  const inCooldown = now < myCooldownUntil
-  const cooldownLeft = inCooldown ? myCooldownUntil - now : 0
+  const inCooldown = now < (penalties[player.id] ?? 0)
+  const cooldownLeft = inCooldown ? (penalties[player.id] ?? 0) - now : 0
 
   const shoot = (targetId: number) => {
     if (!prepare || word === null || screen !== 'aim' || inCooldown) return
@@ -125,28 +127,51 @@ export default function DuelScreen({
     socket.send({ type: 'shoot', round: prepare.round, targetId })
   }
 
-  const opponent = opponents.find((slot) => slot.id !== player.id) ?? null
-  const myScore = score[player.id] ?? 0
-  const opponentScore = opponent ? score[opponent.id] ?? 0 : 0
+  const others = opponents.filter((slot) => slot.id !== player.id)
+  const nicknameOf = (id: string): string =>
+    opponents.find((slot) => slot.id === id)?.nickname ?? 'Соперник'
+  const isPenalized = (id: string): boolean => now < (penalties[id] ?? 0)
 
   if (screen === 'over' && over) {
     const iWon = over.winnerId === player.id
     const draw = over.winnerId === null
+    const standings = over.standings ?? []
+    const heading = iWon
+      ? '🏆 Ты выиграл бой!'
+      : draw
+        ? '🤝 Ничья'
+        : `💀 ${nicknameOf(over.winnerId ?? '')} выиграл(а)`
     return (
       <div className="stack">
-        <h2 className={`heading center ${iWon ? 'ok' : draw ? '' : 'error'}`}>
-          {iWon ? '🏆 Ты выиграл дуэль!' : draw ? '🤝 Ничья' : '💀 Соперник оказался быстрее'}
-        </h2>
+        <h2 className={`heading center ${iWon ? 'ok' : draw ? '' : 'error'}`}>{heading}</h2>
 
-        <div className="scoreboard">
-          <div className="score-card">
-            <span className="muted small">{player.nickname}</span>
-            <strong>{myScore}</strong>
-          </div>
-          <div className="score-card">
-            <span className="muted small">{opponent?.nickname ?? 'Соперник'}</span>
-            <strong>{opponentScore}</strong>
-          </div>
+        <div className="card">
+          <span className="label">Итоговые места</span>
+          {standings.length > 0 ? (
+            standings.map((standing, index) => (
+              <div className="review-row" key={standing.playerId}>
+                <span>
+                  {index + 1}.{' '}
+                  <strong className={standing.playerId === player.id ? 'ok' : ''}>
+                    {standing.nickname}
+                    {standing.playerId === player.id ? ' (это ты)' : ''}
+                  </strong>
+                </span>
+                <span className="muted">
+                  {standing.score} очк. · {standing.reactionMsSum} мс
+                </span>
+              </div>
+            ))
+          ) : (
+            <div className="scoreboard">
+              {opponents.map((slot) => (
+                <div className="score-card" key={slot.id}>
+                  <span className="muted small">{slot.nickname}</span>
+                  <strong>{score[slot.id] ?? 0}</strong>
+                </div>
+              ))}
+            </div>
+          )}
         </div>
 
         <div className="card">
@@ -199,7 +224,7 @@ export default function DuelScreen({
     if (!result) return null
     if (result.winnerId === null) return 'Никто не успел — ничья'
     if (result.winnerId === player.id) return `Попал! +1 (${result.reactionMs} мс)`
-    return 'Соперник быстрее'
+    return `${nicknameOf(result.winnerId)} быстрее (+1)`
   })()
   const correctText = result
     ? prepare.targets.find((target) => target.id === result.correctTargetId)?.text
@@ -213,20 +238,31 @@ export default function DuelScreen({
           {' · '}
           {settings.penaltyEnabled ? 'перезарядка 1.5 с' : 'без перезарядки'}
         </span>
-        <span className={`badge ${opponentCooldown ? 'badge-host' : ''}`}>
-          {opponentCooldown ? 'соперник перезаряжается' : opponent?.nickname ?? 'соперник'}
+        <span className="duel-opponents">
+          {others.map((slot) => (
+            <span
+              className={`badge ${isPenalized(slot.id) ? 'badge-host' : ''}`}
+              key={slot.id}
+            >
+              {isPenalized(slot.id) ? `${slot.nickname} перезаряжается` : slot.nickname}
+            </span>
+          ))}
         </span>
       </div>
 
       <div className="scoreboard">
-        <div className="score-card">
-          <span className="muted small">{player.nickname}</span>
-          <strong>{myScore}</strong>
-        </div>
-        <div className="score-card">
-          <span className="muted small">{opponent?.nickname ?? 'Соперник'}</span>
-          <strong>{opponentScore}</strong>
-        </div>
+        {[player, ...others].map((slot) => (
+          <div className="score-card" key={slot.id}>
+            <span className="muted small">
+              {slot.nickname}
+              {slot.id === player.id ? ' (ты)' : ''}
+            </span>
+            <strong>{score[slot.id] ?? 0}</strong>
+            {isPenalized(slot.id) && (
+              <span className="muted small">перезарядка…</span>
+            )}
+          </div>
+        ))}
       </div>
 
       <div className={`word-sign ${showWord ? '' : 'hidden-word'}`}>
@@ -276,7 +312,7 @@ export default function DuelScreen({
         })}
       </div>
 
-      <div className="cooldown-bar" style={{ width: inCooldown ? `${(cooldownLeft / PENALTY_MS) * 100}%` : '0%' }} />
+      <div className="cooldown-bar" style={{ width: inCooldown ? `${(cooldownLeft / 1500) * 100}%` : '0%' }} />
 
       <p className="status-line">
         {!connected ? (

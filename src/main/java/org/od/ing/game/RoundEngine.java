@@ -40,8 +40,12 @@ public class RoundEngine {
     public record ReviewWord(String en, String ru) {
     }
 
+    public record Standing(UUID playerId, int score, long reactionMsSum) {
+    }
+
     public record GameOverResult(UUID winnerId, Long avgReactionMs, List<MissedRound> misses,
-                                 List<ReviewWord> reviewWords, Map<UUID, Integer> finalScores) {
+                                 List<ReviewWord> reviewWords, Map<UUID, Integer> finalScores,
+                                 List<Standing> standings) {
     }
 
     private record PlayedRound(int round, UUID wordId, String en, String ru, UUID winnerId,
@@ -230,8 +234,14 @@ public class RoundEngine {
                 review.putIfAbsent(round.en(), new ReviewWord(round.en(), round.ru()));
             }
         }
+        List<UUID> ordered = ScoreResolver.order(scores, reactions);
+        List<Standing> standings = new ArrayList<>();
+        for (UUID id : ordered) {
+            standings.add(new Standing(id, scores.getOrDefault(id, 0),
+                    ScoreResolver.reactionSum(id, reactions)));
+        }
         return new GameOverResult(winnerId, avg, misses,
-                List.copyOf(review.values()), Map.copyOf(scores));
+                List.copyOf(review.values()), Map.copyOf(scores), List.copyOf(standings));
     }
 
     public Map<UUID, Integer> scores() {

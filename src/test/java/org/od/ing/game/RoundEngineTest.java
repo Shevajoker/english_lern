@@ -294,4 +294,44 @@ class RoundEngineTest {
         assertThat(listener.gameOver.winnerId()).isNotNull();
         assertThat(listener.gameOver.avgReactionMs()).isNotNull();
     }
+
+    @Test
+    void threePlayerRoundWinnerByEffectiveReactionAndStandings() {
+        UUID p3 = UUID.randomUUID();
+        ManualScheduler scheduler = new ManualScheduler();
+        RecordingListener listener = new RecordingListener();
+        RoundEngine engine = new RoundEngine(scheduler,
+                new FakeSource(List.of(content(1, "cat", "кот", "собака"))), listener,
+                List.of(p1, p2, p3), 1, true);
+
+        engine.start();
+        toFight(scheduler);
+        scheduler.advance(20);
+        engine.shoot(p1, 1, 1, scheduler.now(), 0);
+        scheduler.advance(70);
+        engine.shoot(p2, 1, 1, scheduler.now(), 600);
+        engine.shoot(p3, 1, 2, scheduler.now(), 0);
+        scheduler.advance(GameTiming.CLOSE_GRACE_MS);
+
+        assertThat(engine.phase()).isEqualTo(RoundEngine.Phase.RESOLVED);
+        assertThat(listener.lastResult.attempts()).hasSize(3);
+        assertThat(listener.lastResult.winnerId()).isEqualTo(p2);
+        assertThat(listener.lastResult.reactionMs()).isZero();
+        assertThat(listener.lastResult.score())
+                .containsEntry(p1, 0)
+                .containsEntry(p2, 1)
+                .containsEntry(p3, 0);
+
+        engine.nextRound();
+        assertThat(engine.phase()).isEqualTo(RoundEngine.Phase.GAME_OVER);
+        assertThat(listener.gameOver.winnerId()).isEqualTo(p2);
+        assertThat(listener.gameOver.standings()).hasSize(3);
+        assertThat(listener.gameOver.standings().get(0).playerId()).isEqualTo(p2);
+        assertThat(listener.gameOver.standings().get(0).score()).isEqualTo(1);
+        assertThat(listener.gameOver.standings().get(0).reactionMsSum()).isZero();
+        assertThat(listener.gameOver.finalScores())
+                .containsEntry(p1, 0)
+                .containsEntry(p2, 1)
+                .containsEntry(p3, 0);
+    }
 }

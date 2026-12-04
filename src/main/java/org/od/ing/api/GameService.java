@@ -26,7 +26,7 @@ import java.util.UUID;
 public class GameService {
 
     private static final Duration TTL = Duration.ofMinutes(30);
-    private static final int MAX_PLAYERS = 2;
+    private static final int DEFAULT_MAX_PLAYERS = 2;
 
     private final GameRepository gameRepository;
     private final GamePlayerRepository gamePlayerRepository;
@@ -57,13 +57,14 @@ public class GameService {
 
     @Transactional
     public GameCreateResponse create(Player player, UUID listId, int rounds, int targetCount,
-                                     boolean penaltyEnabled) {
+                                     boolean penaltyEnabled, Integer maxPlayers) {
         wordListService.ensureOwned(player, listId);
         long available = wordListService.countWordsWithTranslation(listId);
         if (available < targetCount) {
             throw ApiException.conflict("list_too_short", HttpStatus.BAD_REQUEST,
                     "list has " + available + " words with translation, need " + targetCount);
         }
+        int players = maxPlayers == null ? DEFAULT_MAX_PLAYERS : maxPlayers;
         String code = nextUniqueCode();
         Instant now = clock.instant();
 
@@ -75,6 +76,7 @@ public class GameService {
         game.setRounds(rounds);
         game.setTargetCount(targetCount);
         game.setPenaltyEnabled(penaltyEnabled);
+        game.setMaxPlayers(players);
         game.setStatus(Game.Status.WAITING);
         game.setCreatedAt(now);
         game.setExpiresAt(now.plus(TTL));
@@ -87,7 +89,7 @@ public class GameService {
         host.setScore(0);
         gamePlayerRepository.save(host);
 
-        return new GameCreateResponse(code, joinUrl(code));
+        return new GameCreateResponse(code, joinUrl(code), players);
     }
 
     @Transactional
@@ -109,7 +111,7 @@ public class GameService {
         if (gamePlayerRepository.existsByGameIdAndPlayerId(game.getId(), player.getId())) {
             return view(game);
         }
-        if (gamePlayerRepository.countByGameId(game.getId()) >= MAX_PLAYERS) {
+        if (gamePlayerRepository.countByGameId(game.getId()) >= game.getMaxPlayers()) {
             throw ApiException.conflict("game_full", HttpStatus.CONFLICT, "game is full");
         }
         GamePlayer guest = new GamePlayer();
@@ -131,7 +133,7 @@ public class GameService {
                 })
                 .toList();
         return new GameView(game.getCode(), game.getStatus().name(), game.getRounds(),
-                game.getTargetCount(), game.isPenaltyEnabled(), players);
+                game.getTargetCount(), game.isPenaltyEnabled(), game.getMaxPlayers(), players);
     }
 
     private String nextUniqueCode() {

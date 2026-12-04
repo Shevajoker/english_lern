@@ -44,6 +44,7 @@ public class GameRoom implements RoundEngine.Listener {
 
     private final Game game;
     private volatile List<UUID> memberIds;
+    private volatile Map<UUID, String> memberRoles = Map.of();
     private final UUID hostId;
     private final GameScheduler scheduler;
     private final ScheduledExecutorService executor;
@@ -164,7 +165,8 @@ public class GameRoom implements RoundEngine.Listener {
                 closeSession(session);
                 return;
             }
-            if (memberIds.size() >= 2 && allAttached() && game.getStatus() == Game.Status.WAITING) {
+            if (memberIds.size() >= game.getMaxPlayers() && allAttached()
+                    && game.getStatus() == Game.Status.WAITING) {
                 startGame();
             }
             return;
@@ -192,9 +194,6 @@ public class GameRoom implements RoundEngine.Listener {
     }
 
     private void doHandleText(UUID playerId, String text) {
-        if (finished || engine == null) {
-            return;
-        }
         tools.jackson.databind.JsonNode node;
         try {
             node = JSON.readTree(text);
@@ -202,6 +201,13 @@ public class GameRoom implements RoundEngine.Listener {
             return;
         }
         String type = node.path("type").asText("");
+        if ("start".equals(type)) {
+            handleStartRequest(playerId);
+            return;
+        }
+        if (finished || engine == null) {
+            return;
+        }
         switch (type) {
             case "sync" -> {
                 long t1 = node.path("t1").asLong(0);
@@ -296,8 +302,38 @@ public class GameRoom implements RoundEngine.Listener {
     private void refreshMembers() {
         List<GamePlayer> rows = gamePlayerRepository.findByGameId(game.getId());
         if (!rows.isEmpty()) {
-            memberIds = rows.stream().map(GamePlayer::getPlayerId).toList();
+            Map<UUID, String> roles = new LinkedHashMap<>();
+            for (GamePlayer row : rows) {
+                roles.put(row.getPlayerId(), row.getRole());
+            }
+            memberRoles = roles;
+            memberIds = List.copyOf(roles.keySet());
         }
+    }
+
+    private int connectedCount() {
+        int count = 0;
+        for (UUID member : memberIds) {
+            if (sessions.containsKey(member)) {
+                count++;
+            }
+        }
+        return count;
+    }
+
+    private void handleStartRequest(UUID playerId) {
+        if (finished || started || game.getStatus() != Game.Status.WAITING) {
+            return;
+        }
+        if (!playerId.equals(hostId)) {
+            sendTo(playerId, error("forbidden", "only the host can start the game"));
+            return;
+        }
+        if (connectedCount() < 2) {
+            sendTo(playerId, error("not_enough_players", "need at least 2 connected players"));
+            return;
+        }
+        startGame();
     }
 
     private boolean allAttached() {
@@ -411,6 +447,12 @@ public class GameRoom implements RoundEngine.Listener {
                 return;
             }
             reconnectPending = false;
+            if (connectedCount() >= 2) {
+                if (engine != null && engine.phase() == RoundEngine.Phase.RESOLVED) {
+                    engine.nextRound();
+                }
+                return;
+            }
             UUID winner = connectedMemberOr(null);
             engine.forceGameOver(winner);
         }), GameTiming.RECONNECT_GRACE_MS);
@@ -595,26 +637,50 @@ public class GameRoom implements RoundEngine.Listener {
         stats.put("avgReactionMs", result.avgReactionMs());
         stats.put("misses", misses);
         Map<String, Object> msg = new LinkedHashMap<>();
+        List<Map<String, Object>> standings = new ArrayList<>();
+        Map<UUID, String> names = new HashMap<>();
+        for (Player player : playerRepository.findAllById(memberIds)) {
+            names.put(player.getId(), player.getNickname());
+        }
+        for (RoundEngine.Standing standing : result.standings()) {
+            Map<String, Object> item = new LinkedHashMap<>();
+            item.put("playerId", standing.playerId());
+            item.put("nickname", names.getOrDefault(standing.playerId(), ""));
+            item.put("score", standing.score());
+            item.put("reactionMsSum", standing.reactionMsSum());
+            standings.add(item);
+        }
         msg.put("type", "game:over");
         msg.put("winnerId", result.winnerId());
         msg.put("stats", stats);
         msg.put("reviewWords", review);
+        msg.put("standings", standings);
         return msg;
     }
 
     private void broadcastLobby() {
-        List<Player> players = playerRepository.findAllById(memberIds);
+        Map<UUID, Player> byId = new HashMap<>();
+        for (Player player : playerRepository.findAllById(memberIds)) {
+            byId.put(player.getId(), player);
+        }
         List<Map<String, Object>> view = new ArrayList<>();
-        for (Player player : players) {
+        for (UUID memberId : memberIds) {
+            Player player = byId.get(memberId);
+            if (player == null) {
+                continue;
+            }
             Map<String, Object> item = new LinkedHashMap<>();
             item.put("id", player.getId());
             item.put("nickname", player.getNickname());
+            item.put("role", memberRoles.getOrDefault(memberId, GamePlayer.ROLE_GUEST));
+            item.put("connected", sessions.containsKey(player.getId()));
             view.add(item);
         }
         Map<String, Object> msg = new LinkedHashMap<>();
         msg.put("type", "lobby:joined");
         msg.put("players", view);
         msg.put("hostId", hostId);
+        msg.put("maxPlayers", game.getMaxPlayers());
         broadcast(msg);
     }
 

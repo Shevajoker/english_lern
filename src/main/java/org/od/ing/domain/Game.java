@@ -44,6 +44,9 @@ public class Game {
     @Column(name = "penalty_enabled", nullable = false)
     private boolean penaltyEnabled;
 
+    @Column(name = "max_players", nullable = false)
+    private int maxPlayers;
+
     @Enumerated(EnumType.STRING)
     @Column(name = "status", nullable = false)
     private Status status;

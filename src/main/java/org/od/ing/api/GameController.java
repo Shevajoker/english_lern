@@ -37,7 +37,7 @@ public class GameController {
     public GameCreateResponse create(@AuthPlayer Player player,
                                      @Valid @RequestBody GameCreateRequest request) {
         return gameService.create(player, request.listId(), request.rounds(),
-                request.targetCount(), request.penaltyEnabled());
+                request.targetCount(), request.penaltyEnabled(), request.maxPlayers());
     }
 
     @PostMapping("/join")

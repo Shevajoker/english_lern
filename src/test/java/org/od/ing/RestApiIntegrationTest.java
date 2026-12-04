@@ -43,11 +43,11 @@ class RestApiIntegrationTest extends PostgresBackedTest {
     record Skipped(int line, String text, String reason) {
     }
 
-    record GameCreateResponse(String code, String joinUrl) {
+    record GameCreateResponse(String code, String joinUrl, int maxPlayers) {
     }
 
     record GameView(String code, String status, int rounds, int targetCount,
-                    boolean penaltyEnabled, List<PlayerSlot> players) {
+                    boolean penaltyEnabled, int maxPlayers, List<PlayerSlot> players) {
     }
 
     record PlayerSlot(UUID id, String nickname, String role) {
@@ -207,6 +207,44 @@ class RestApiIntegrationTest extends PostgresBackedTest {
                 "{\"listId\":\"" + listId + "\",\"rounds\":5,\"targetCount\":6,\"penaltyEnabled\":false}");
         assertThat(six.status()).isEqualTo(201);
         assertThat(read(six.body(), GameCreateResponse.class).code()).hasSize(6);
+    }
+
+    @Test
+    void multiplayerJoinLimit() {
+        String host = register("Host Three");
+        String guest1 = register("Guest One");
+        String guest2 = register("Guest Two");
+        String guest3 = register("Guest Three");
+
+        UUID listId = createList(host, "Three players");
+        bulkAdd(host, listId, """
+                one - один
+                two - два
+                three - три
+                """);
+
+        Resp tooMany = post("/api/games", host,
+                "{\"listId\":\"" + listId + "\",\"rounds\":5,\"targetCount\":3,\"penaltyEnabled\":false,\"maxPlayers\":7}");
+        assertThat(tooMany.status()).isEqualTo(400);
+        assertThat(read(tooMany.body(), ApiError.class).code()).isEqualTo("invalid_input");
+
+        Resp create = post("/api/games", host,
+                "{\"listId\":\"" + listId + "\",\"rounds\":5,\"targetCount\":3,\"penaltyEnabled\":false,\"maxPlayers\":3}");
+        assertThat(create.status()).isEqualTo(201);
+        String code = read(create.body(), GameCreateResponse.class).code();
+        assertThat(read(create.body(), GameCreateResponse.class).maxPlayers()).isEqualTo(3);
+
+        Resp join1 = post("/api/games/join", guest1, "{\"code\":\"" + code + "\"}");
+        assertThat(join1.status()).isEqualTo(200);
+        assertThat(read(join1.body(), GameView.class).maxPlayers()).isEqualTo(3);
+
+        Resp join2 = post("/api/games/join", guest2, "{\"code\":\"" + code + "\"}");
+        assertThat(join2.status()).isEqualTo(200);
+        assertThat(read(join2.body(), GameView.class).players()).hasSize(3);
+
+        Resp join3 = post("/api/games/join", guest3, "{\"code\":\"" + code + "\"}");
+        assertThat(join3.status()).isEqualTo(409);
+        assertThat(read(join3.body(), ApiError.class).code()).isEqualTo("game_full");
     }
 
     private String register(String nickname) {

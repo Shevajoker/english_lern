@@ -46,12 +46,14 @@ export interface BulkResponse {
 export interface GameCreateResponse {
   code: string
   joinUrl: string
+  maxPlayers: number
 }
 
 export interface PlayerSlot {
   id: string
   nickname: string
   role: string
+  connected?: boolean
 }
 
 export interface GameView {

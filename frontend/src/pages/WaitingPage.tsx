@@ -18,6 +18,7 @@ export default function WaitingPage({ player }: { player: Player }) {
   const normalized = (code ?? '').toUpperCase()
   const [phase, setPhase] = useState<Phase>('connecting')
   const [players, setPlayers] = useState<PlayerSlot[]>([])
+  const [maxPlayers, setMaxPlayers] = useState(2)
   const [settings, setSettings] = useState<GameSettings | null>(null)
   const [socket, setSocket] = useState<GameSocket | null>(null)
   const [errorMessage, setErrorMessage] = useState<string | null>(null)
@@ -58,6 +59,7 @@ export default function WaitingPage({ player }: { player: Player }) {
         }
         if (message.type === 'lobby:joined') {
           setPlayers((message.players as PlayerSlot[]) ?? [])
+          setMaxPlayers(Number(message.maxPlayers) || 2)
           setPhase('waiting')
         } else if (message.type === 'game:start') {
           startedRef.current = true
@@ -79,6 +81,12 @@ export default function WaitingPage({ player }: { player: Player }) {
       gameSocket.close()
     }
   }, [player.token, normalized, attempt])
+
+  const connectedCount = players.filter((slot) => slot.connected === true).length
+  const iAmHost = players.some((slot) => slot.id === player.id && slot.role === 'HOST')
+  const everyoneReady = players.length >= maxPlayers && connectedCount >= maxPlayers
+  const canStartEarly =
+    phase === 'waiting' && iAmHost && players.length >= 2 && !everyoneReady && socket != null
 
   const inviteLink = `${window.location.origin}/join/${normalized}`
 
@@ -117,13 +125,14 @@ export default function WaitingPage({ player }: { player: Player }) {
       </div>
 
       <div className="card">
-        <span className="label">В салуне</span>
+        <span className="label">В салуне — {connectedCount} из {maxPlayers} подключились</span>
         {players.length === 0 && <p className="muted">Подключаемся…</p>}
         {players.map((slot) => (
           <div className="player-line" key={slot.id}>
             <span>
               {slot.nickname}
               {slot.id === player.id ? ' (это ты)' : ''}
+              {slot.connected !== true && <span className="muted small"> · не подключён</span>}
             </span>
             <span className={`badge ${slot.role === 'HOST' ? 'badge-host' : ''}`}>
               {slot.role === 'HOST' ? 'хозяин' : 'гость'}
@@ -133,8 +142,21 @@ export default function WaitingPage({ player }: { player: Player }) {
         {phase === 'waiting' && players.length < 2 && (
           <p className="hint blink">Ждём соперника… отправь ему код.</p>
         )}
-        {phase === 'waiting' && players.length >= 2 && (
-          <p className="ok">Ковбой на месте — выходим на линию!</p>
+        {phase === 'waiting' && players.length >= 2 && players.length < maxPlayers && (
+          <p className="hint">
+            Подключилось {players.length} из {maxPlayers} — можно ждать остальных или начинать.
+          </p>
+        )}
+        {phase === 'waiting' && everyoneReady && (
+          <p className="ok">Все на месте — выходим на линию!</p>
+        )}
+        {canStartEarly && (
+          <button
+            className="btn btn-primary"
+            onClick={() => socket?.send({ type: 'start' })}
+          >
+            ▶ Начать досрочно
+          </button>
         )}
       </div>
 

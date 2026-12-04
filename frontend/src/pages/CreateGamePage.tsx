@@ -7,13 +7,15 @@ interface Draft {
   rounds: number
   targetCount: number
   penaltyEnabled: boolean
+  maxPlayers: number
 }
 
 const DRAFT_KEY = 'wd.gameDraft'
 const PRESET_ROUNDS = [5, 10, 15]
+const PLAYER_COUNTS = [2, 3, 4, 5, 6]
 
 function loadDraft(): Draft {
-  const base: Draft = { listId: '', rounds: 10, targetCount: 4, penaltyEnabled: true }
+  const base: Draft = { listId: '', rounds: 10, targetCount: 4, penaltyEnabled: true, maxPlayers: 2 }
   try {
     const raw = localStorage.getItem(DRAFT_KEY)
     return raw ? { ...base, ...(JSON.parse(raw) as Draft) } : base
@@ -34,6 +36,7 @@ export default function CreateGamePage() {
   )
   const [targetCount, setTargetCount] = useState(initial.targetCount)
   const [penaltyEnabled, setPenaltyEnabled] = useState(initial.penaltyEnabled)
+  const [maxPlayers, setMaxPlayers] = useState(initial.maxPlayers)
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
 
@@ -52,9 +55,9 @@ export default function CreateGamePage() {
   useEffect(() => {
     localStorage.setItem(
       DRAFT_KEY,
-      JSON.stringify({ listId, rounds, targetCount, penaltyEnabled } satisfies Draft),
+      JSON.stringify({ listId, rounds, targetCount, penaltyEnabled, maxPlayers } satisfies Draft),
     )
-  }, [listId, rounds, targetCount, penaltyEnabled])
+  }, [listId, rounds, targetCount, penaltyEnabled, maxPlayers])
 
   const selected = lists?.find((list) => list.id === listId) ?? null
 
@@ -80,7 +83,7 @@ export default function CreateGamePage() {
     try {
       const created = await api<GameCreateResponse>('/games', {
         method: 'POST',
-        body: { listId, rounds, targetCount, penaltyEnabled },
+        body: { listId, rounds, targetCount, penaltyEnabled, maxPlayers },
       })
       navigate(`/waiting/${created.code}`)
     } catch (e) {
@@ -159,6 +162,19 @@ export default function CreateGamePage() {
               key={value}
               className={`choice ${targetCount === value ? 'choice-on' : ''}`}
               onClick={() => setTargetCount(value)}
+            >
+              {value}
+            </button>
+          ))}
+        </div>
+
+        <span className="label">Игроков в партии</span>
+        <div className="choices">
+          {PLAYER_COUNTS.map((value) => (
+            <button
+              key={value}
+              className={`choice ${maxPlayers === value ? 'choice-on' : ''}`}
+              onClick={() => setMaxPlayers(value)}
             >
               {value}
             </button>
