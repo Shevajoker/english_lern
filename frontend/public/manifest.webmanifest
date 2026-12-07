@@ -1,0 +1,16 @@
+{
+  "name": "Дуэль на словах",
+  "short_name": "Дуэль",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#17110b",
+  "theme_color": "#17110b",
+  "icons": [
+    {
+      "src": "/favicon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    }
+  ]
+}
