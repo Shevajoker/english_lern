@@ -40,6 +40,10 @@ frontend/.vite/
 ### Secrets ###
 .env
 .env.*
+!.env.example
+
+### Kilo ###
+.kilo/
 
 ### Docker ###
 pgdata/
