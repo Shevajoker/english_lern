@@ -296,6 +296,44 @@ class RoundEngineTest {
     }
 
     @Test
+    void staleFightTimeoutDoesNotKillNextRound() {
+        ManualScheduler scheduler = new ManualScheduler();
+        RecordingListener listener = new RecordingListener();
+        RoundEngine engine = engine(scheduler,
+                new FakeSource(List.of(content(1, "cat", "кот", "собака"),
+                        content(2, "dog", "собака", "кот"))), listener, true);
+
+        engine.start();
+        long round1Start = scheduler.now();
+        toFight(scheduler);
+        engine.shoot(p1, 1, 1, scheduler.now(), 0);
+        scheduler.advance(GameTiming.CLOSE_GRACE_MS);
+        assertThat(engine.phase()).isEqualTo(RoundEngine.Phase.RESOLVED);
+        assertThat(listener.lastResult.round()).isEqualTo(1);
+
+        engine.nextRound();
+        long round2Start = scheduler.now();
+        toFight(scheduler);
+        assertThat(engine.phase()).isEqualTo(RoundEngine.Phase.FIGHT);
+
+        // таймаут раунда 1 (round1Start + 18800) срабатывает во время боя раунда 2 —
+        // до фикса он закрывал раунд 2 с пустыми попытками
+        long staleTimeoutAt = round1Start
+                + GameTiming.ANNOUNCE_MS + GameTiming.COUNTDOWN_MS + GameTiming.FIGHT_MS;
+        scheduler.advance(staleTimeoutAt - scheduler.now());
+        assertThat(engine.phase()).isEqualTo(RoundEngine.Phase.FIGHT);
+        assertThat(listener.lastResult.round()).isEqualTo(1);
+
+        // штатный таймаут раунда 2 закрывает его вовремя
+        long round2TimeoutAt = round2Start
+                + GameTiming.ANNOUNCE_MS + GameTiming.COUNTDOWN_MS + GameTiming.FIGHT_MS;
+        scheduler.advance(round2TimeoutAt - scheduler.now());
+        assertThat(engine.phase()).isEqualTo(RoundEngine.Phase.RESOLVED);
+        assertThat(listener.lastResult.round()).isEqualTo(2);
+        assertThat(listener.lastResult.winnerId()).isNull();
+    }
+
+    @Test
     void threePlayerRoundWinnerByEffectiveReactionAndStandings() {
         UUID p3 = UUID.randomUUID();
         ManualScheduler scheduler = new ManualScheduler();

@@ -64,6 +64,7 @@ public class RoundEngine {
     private RoundContentSource.RoundContent content;
     private long tReveal;
     private boolean closing;
+    private final List<GameScheduler.Cancellable> roundTimers = new ArrayList<>();
     private final Map<UUID, Long> penaltyUntil = new HashMap<>();
     private final Map<UUID, Integer> scores = new LinkedHashMap<>();
     private final List<Attempt> currentAttempts = new ArrayList<>();
@@ -140,32 +141,47 @@ public class RoundEngine {
         currentAttempts.clear();
         penaltyUntil.clear();
         closing = false;
+        cancelRoundTimers();
         phase = Phase.ANNOUNCE;
         long now = scheduler.now();
+        final int round = currentRound;
         tReveal = now + GameTiming.ANNOUNCE_MS + GameTiming.COUNTDOWN_MS;
-        listener.onRoundPrepare(currentRound, now, GameTiming.COUNTDOWN_MS, content.targets());
-        scheduler.schedule(() -> {
-            if (phase == Phase.ANNOUNCE) {
-                phase = Phase.COUNTDOWN;
+        listener.onRoundPrepare(round, now, GameTiming.COUNTDOWN_MS, content.targets());
+        roundTimers.add(scheduler.schedule(() -> {
+            if (round != currentRound || phase != Phase.ANNOUNCE) {
+                return;
             }
-        }, GameTiming.ANNOUNCE_MS);
-        scheduler.schedule(() -> {
+            phase = Phase.COUNTDOWN;
+        }, GameTiming.ANNOUNCE_MS));
+        roundTimers.add(scheduler.schedule(() -> {
+            if (round != currentRound) {
+                return;
+            }
             if (phase == Phase.COUNTDOWN || phase == Phase.ANNOUNCE) {
                 phase = Phase.FIGHT;
-                listener.onRoundReveal(currentRound, content.word().en());
+                listener.onRoundReveal(round, content.word().en());
             }
-        }, GameTiming.ANNOUNCE_MS + GameTiming.COUNTDOWN_MS);
-        scheduler.schedule(() -> {
-            if (phase == Phase.FIGHT) {
-                resolveRound();
+        }, GameTiming.ANNOUNCE_MS + GameTiming.COUNTDOWN_MS));
+        roundTimers.add(scheduler.schedule(() -> {
+            if (round != currentRound || phase != Phase.FIGHT) {
+                return;
             }
-        }, GameTiming.ANNOUNCE_MS + GameTiming.COUNTDOWN_MS + GameTiming.FIGHT_MS);
+            resolveRound();
+        }, GameTiming.ANNOUNCE_MS + GameTiming.COUNTDOWN_MS + GameTiming.FIGHT_MS));
+    }
+
+    private void cancelRoundTimers() {
+        for (GameScheduler.Cancellable timer : roundTimers) {
+            timer.cancel();
+        }
+        roundTimers.clear();
     }
 
     private void resolveRound() {
         if (phase != Phase.FIGHT) {
             return;
         }
+        cancelRoundTimers();
         phase = Phase.RESOLVED;
         List<Attempt> correct = currentAttempts.stream()
                 .filter(Attempt::correct)
@@ -190,6 +206,7 @@ public class RoundEngine {
         if (phase == Phase.GAME_OVER) {
             return;
         }
+        cancelRoundTimers();
         phase = Phase.GAME_OVER;
         listener.onGameOver(buildGameOver(technicalWinner));
     }
